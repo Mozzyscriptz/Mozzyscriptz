@@ -1,0 +1,98 @@
+
+-- MOZZYSCRIPTZ KEY VERIFICATION SERVER
+
+local HttpService = game:GetService("HttpService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local VERIFY_URL = "https://mozzykeybot.sukseal123.workers.dev/verify"
+
+-- Create the RemoteFunction
+local verifyRemote = ReplicatedStorage:FindFirstChild("VerifyMozzyKey")
+
+if not verifyRemote then
+    verifyRemote = Instance.new("RemoteFunction")
+    verifyRemote.Name = "VerifyMozzyKey"
+    verifyRemote.Parent = ReplicatedStorage
+end
+
+local cooldowns = {}
+
+verifyRemote.OnServerInvoke = function(player, key)
+    if typeof(key) ~= "string" then
+        return {success = false, message = "Enter a valid key."}
+    end
+
+    key = key:match("^%s*(.-)%s*$")
+
+    if #key < 5 or #key > 128 then
+        return {success = false, message = "Invalid key format."}
+    end
+
+    local now = os.clock()
+
+    if cooldowns[player.UserId]
+        and now - cooldowns[player.UserId] < 3 then
+        return {
+            success = false,
+            message = "Please wait before trying again."
+        }
+    end
+
+    cooldowns[player.UserId] = now
+
+    local requestOK, response = pcall(function()
+        local authSecret =
+            HttpService:GetSecret("MOZZY_WORKER_AUTH"):AddPrefix("Bearer ")
+
+        return HttpService:RequestAsync({
+            Url = VERIFY_URL,
+            Method = "POST",
+            Headers = {
+                ["Content-Type"] = "application/json",
+                ["Authorization"] = authSecret
+            },
+            Body = HttpService:JSONEncode({
+                key = key,
+                userId = player.UserId
+            })
+        })
+    end)
+
+    if not requestOK then
+        warn("MOZZYSCRIPTZ verification error:", response)
+        return {
+            success = false,
+            message = "Verification service unavailable."
+        }
+    end
+
+    local decodeOK, data = pcall(function()
+        return HttpService:JSONDecode(response.Body)
+    end)
+
+    if not decodeOK or not response.Success then
+        return {
+            success = false,
+            message = "Could not verify your key."
+        }
+    end
+
+    if data.success == true
+        and tostring(data.userId) == tostring(player.UserId) then
+        return {
+            success = true,
+            message = "Key accepted!"
+        }
+    end
+
+    return {
+        success = false,
+        message = data.error or "Invalid or expired key."
+    }
+end
+
+game:GetService("Players").PlayerRemoving:Connect(function(player)
+    cooldowns[player.UserId] = nil
+end)
+
+print("MOZZYSCRIPTZ key server loaded!")
